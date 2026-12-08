@@ -1,0 +1,41 @@
+<!--
+ Azure API Management (APIM) AI Gateway Policy
+ Purpose: Governs LLM requests from Logic Apps Agent Loops and custom AI agents.
+ Features: Correlation ID tracking, Managed Identity auth to Azure OpenAI/Foundry, and TPM limits.
+-->
+<policies>
+<inbound>
+<base />
+<!-- 1. Ensure every AI request carries an end-to-end Correlation ID -->
+<set-header name="x-correlation-id" exists-action="skip">
+<value>@(context.RequestId.ToString())</value>
+</set-header>
+<!-- 2. Enforce Token-Per-Minute (TPM) limits per subscription to control cost -->
+<azure-openai-token-limit
+           counter-key="@(context.Subscription.Id)"
+           tokens-per-minute="20000"
+           estimate-prompt-tokens="true"
+           tokens-consumed-header-name="x-tokens-consumed"
+           remaining-tokens-header-name="x-remaining-tokens" />
+<!-- 3. Emit token usage metrics directly to Application Insights -->
+<azure-openai-emit-token-metric namespace="AzureIntegrationAIGateway">
+<dimension name="SubscriptionId" value="@(context.Subscription.Id)" />
+<dimension name="AgentName" value="@(context.Request.Headers.GetValueOrDefault("x-agent-name", "unknown"))" />
+</azure-openai-emit-token-metric>
+<!-- 4. Authenticate passwordlessly to Azure OpenAI / Microsoft Foundry via Managed Identity -->
+<authentication-managed-identity resource="https://cognitiveservices.azure.com" />
+</inbound>
+<backend>
+<base />
+</backend>
+<outbound>
+<base />
+<!-- Propagate Correlation ID back to calling workflow -->
+<set-header name="x-correlation-id" exists-action="override">
+<value>@(context.Request.Headers.GetValueOrDefault("x-correlation-id", context.RequestId.ToString()))</value>
+</set-header>
+</outbound>
+<on-error>
+<base />
+</on-error>
+</policies>
